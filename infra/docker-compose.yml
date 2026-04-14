@@ -1,0 +1,37 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: sentinel_defense_lab
+      POSTGRES_USER: sdl
+      POSTGRES_PASSWORD: sdl
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  api:
+    build:
+      context: ..
+      dockerfile: infra/backend.Dockerfile
+    environment:
+      SDL_DATABASE_URL: postgresql+psycopg://sdl:sdl@postgres:5432/sentinel_defense_lab
+      SDL_API_HOST: 0.0.0.0
+      SDL_API_PORT: 8400
+      SDL_FRONTEND_ORIGIN: http://127.0.0.1:4173,http://localhost:4173
+    ports:
+      - "8400:8400"
+    depends_on:
+      - postgres
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: infra/frontend.Dockerfile
+    ports:
+      - "4173:8080"
+    depends_on:
+      - api
+
+volumes:
+  postgres_data:
