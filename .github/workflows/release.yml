@@ -44,7 +44,7 @@ jobs:
           tar -czf ../sentinel-defense-lab-frontend-${GITHUB_REF_NAME}.tar.gz dist
 
       - name: Publish GitHub release assets
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             backend/dist/*
