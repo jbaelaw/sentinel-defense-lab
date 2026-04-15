@@ -1,6 +1,6 @@
 # Architecture
 
-Version: `1.0.0` | Author: Team JRTI | Release series: `1.0`
+Version: `1.0.5` | Author: Team JRTI | Release series: `1.0`
 
 ---
 
@@ -12,13 +12,13 @@ The system is composed of three principal layers:
 
 - **FastAPI backend** -- Exposes a RESTful API that manages assets, lab targets, assessment profiles, runs, findings, evidence, control mappings, defense plans, and audit events. Persists all data through SQLAlchemy to either SQLite (default local) or PostgreSQL (Docker Compose).
 - **React frontend** -- A single-page operator console that drives the workflow from asset registration through run creation, timeline review, findings triage, and report export. Built with React 19, TypeScript 6, and Vite 8.
-- **RunCoordinator** -- The execution engine that orchestrates up to four parallel assessment agents per run, enforces guardrails, persists normalized findings, synthesizes defense plans, and maintains a tamper-evident audit ledger.
+- **RunCoordinator** -- The execution engine that orchestrates parallel assessment agents per run using a shared bounded thread pool, enforces guardrails, persists normalized findings, synthesizes defense plans, and maintains a tamper-evident audit ledger.
 
 ```mermaid
 flowchart LR
     ReactUi["React UI"] --> FastApiApi["FastAPI API"]
     FastApiApi --> RunCoordinator["RunCoordinator"]
-    RunCoordinator --> AgentPool["AgentPool (ThreadPoolExecutor)"]
+    RunCoordinator --> AgentPool["Shared AgentPool (ThreadPoolExecutor)"]
     AgentPool --> SiteAgent["SiteAgent"]
     AgentPool --> AppAgent["AppAgent"]
     AgentPool --> DbAgent["DbAgent"]
@@ -32,6 +32,29 @@ flowchart LR
 
 ---
 
+## v1.0.5 Improvements
+
+### Shared Agent Pool
+
+In prior versions, each run created its own per-run `ThreadPoolExecutor` for agent execution. In v1.0.5, the `RunCoordinator` creates a single shared `ThreadPoolExecutor` at initialization time (`self._agent_pool`), bounded by `settings.max_parallel_agents` (default 4, thread name prefix `sdl-agent`). All runs share this pool. This prevents unbounded thread creation when multiple runs execute concurrently and provides a global ceiling on parallel agent workers.
+
+### Loop Safety
+
+`AgentRunner.run()` now tracks an `exhausted` boolean flag. Inside the tool-call processing loop, before each tool call is dispatched, the runner checks whether `step_counter >= self._max_steps`. If the limit has been reached, `exhausted` is set to `True` and the inner loop breaks immediately. After the inner loop, if `exhausted` is true or `step_counter >= self._max_steps`, the outer loop also breaks. This prevents the agent from exceeding its step budget mid-batch when the provider returns multiple tool calls in a single response.
+
+Provider call failures are caught with a bare `except Exception` that logs the error and breaks the loop, preventing a single provider failure from crashing the entire run.
+
+### Defensive Parsing
+
+v1.0.5 adds defensive parsing at multiple points in the agent pipeline:
+
+- **`OpenAICompatibleProvider._parse_response()`** -- Tool call argument deserialization wraps `json.loads()` in a `try/except (json.JSONDecodeError, TypeError)` block. If parsing fails, the arguments default to an empty dictionary. An additional `isinstance(parsed_args, dict)` check guards against non-dict parsed values.
+- **`MockProvider._parse_connection_details()`** -- Wraps `json.loads()` in `try/except (json.JSONDecodeError, TypeError)`. If the parsed result is not a `dict`, returns an empty dictionary. If the dict contains a `connection_details` key, extracts it; otherwise falls back to the top-level dict. Validates the extracted value is a `dict` before returning.
+- **`ToolRegistry.execute()`** -- Catches `TypeError` (invalid arguments) and generic `Exception` (execution errors) separately, returning descriptive `ToolResult` objects with `is_error=True` rather than propagating exceptions.
+- **`_severity_from_str()` and `_layer_from_str()`** in the `RunCoordinator` module -- Convert raw string values from agent findings into enum members. On `ValueError`, they fall back to `Severity.MEDIUM` and the role's default `DefenseLayer` respectively. This prevents malformed agent output from crashing the finding persistence pipeline.
+
+---
+
 ## Agent System Architecture
 
 The agent system lives under `sentinel_defense_lab/agents/` and consists of four modules that together implement a tool-calling agentic loop.
@@ -40,7 +63,7 @@ The agent system lives under `sentinel_defense_lab/agents/` and consists of four
 
 Defines the `LLMProvider` protocol and two concrete implementations:
 
-- **`OpenAICompatibleProvider`** -- Sends requests to any OpenAI-compatible `/v1/chat/completions` endpoint via `httpx`. Supports configurable `base_url`, `api_key`, `model`, and `temperature`. Handles tool call parsing from the response `choices[0].message.tool_calls` array. Tracks token usage from the response `usage` object.
+- **`OpenAICompatibleProvider`** -- Sends requests to any OpenAI-compatible `/v1/chat/completions` endpoint via `httpx`. Supports configurable `base_url`, `api_key`, `model`, and `temperature`. Handles tool call parsing from the response `choices[0].message.tool_calls` array with defensive JSON deserialization. Tracks token usage from the response `usage` object. Uses an `httpx.Client` with a 120-second timeout.
 - **`MockProvider`** -- A deterministic simulation provider used for local development and testing. Follows the same multi-step conversation flow a real LLM would: (1) call `read_target_profile`, (2) call `analyze_security_surface` for relevant areas, (3) call `submit_finding` for each identified gap based on connection detail heuristics, (4) return a final text summary. The mock provider inspects the system prompt for attack simulation and layered defense supplements to produce mode-appropriate findings.
 
 Supporting data structures defined in this module:
@@ -49,10 +72,10 @@ Supporting data structures defined in this module:
 |---|---|
 | `ToolSpec` | Describes a tool's name, description, and JSON Schema parameters; converts to OpenAI function-calling format via `to_openai_dict()`. |
 | `ToolCall` | Represents a single tool invocation with `call_id`, `tool_name`, and `arguments`. |
-| `ChatMessage` | Represents a message in the conversation (system, user, assistant, or tool role). Supports serialization to the OpenAI message format. |
+| `ChatMessage` | Represents a message in the conversation (system, user, assistant, or tool role). Supports serialization to the OpenAI message format via `to_openai_dict()`. Carries optional `tool_calls`, `tool_call_id`, and `name` fields. |
 | `ProviderResponse` | Wraps the LLM response: optional `content`, list of `ToolCall` objects, `finish_reason`, and `usage` token counts. |
 
-The provider selection logic in `RunCoordinator._run_agents()` checks `settings.llm_provider`: if it equals `"openai"` and an API key is configured, it instantiates `OpenAICompatibleProvider`; otherwise, it falls back to `MockProvider`.
+The provider selection logic in `RunCoordinator._run_agents()` checks `settings.llm_provider`: if it equals `"openai"` and `settings.llm_api_key` is non-empty, it instantiates `OpenAICompatibleProvider`; otherwise, it falls back to `MockProvider`.
 
 ### tools.py -- Tool Registry
 
@@ -69,6 +92,8 @@ The 12 security surface areas available to `analyze_security_surface` are: `admi
 
 Each area maps to specific keys in the target's `connection_details` dictionary via the `AREA_KEY_MAP` constant.
 
+Tool execution is wrapped in error handling: `TypeError` returns an "Invalid arguments" error result, and any other `Exception` returns a "Tool execution error" result, both with `is_error=True`. Unknown tool names return an error result without raising.
+
 ### prompts.py -- System Prompt Construction
 
 Defines per-role base prompts and optional supplements:
@@ -83,7 +108,7 @@ Two supplemental prompt segments are appended based on profile configuration:
 - **`ATTACK_SIMULATION_SUPPLEMENT`** -- Appended when `include_attack_simulation=True`. Directs the agent to query the scenario catalog, evaluate detection/containment/recovery for each scenario, and map scenario steps to defensive controls.
 - **`LAYERED_VIEW_SUPPLEMENT`** -- Appended when `include_layered_view=True`. Directs the agent to tag findings by defense layer, identify cross-layer dependencies, recommend named owners per layer, and highlight layers lacking both preventive and detective controls.
 
-The `build_system_prompt(role, include_attack_simulation, include_layered_view)` function composes the final prompt by concatenating the base prompt with applicable supplements.
+The `build_system_prompt(role, include_attack_simulation, include_layered_view)` function composes the final prompt by concatenating the base prompt with applicable supplements. Raises `ValueError` if the role is not recognized.
 
 ### runtime.py -- Agent Execution Loop
 
@@ -91,9 +116,10 @@ The `build_system_prompt(role, include_attack_simulation, include_layered_view)`
 
 1. Initializes the conversation with a system message (the composed prompt) and a user message (the initial assessment context describing the target).
 2. Iterates up to `max_steps` (default 40, configurable via `SDL_AGENT_MAX_STEPS`):
-   - Calls `provider.chat_completion()` with the current messages and tool specs.
+   - Calls `provider.chat_completion()` with the current messages and tool specs. Provider call failures are caught, logged, and cause the loop to break.
    - If the response contains no tool calls, records a `final_answer` step and exits.
-   - If the response contains tool calls, records each as a `tool_call` step, executes it through `ToolRegistry.execute()`, records the result as a `tool_result` step, and appends the tool result message to the conversation.
+   - If the response contains tool calls, appends the assistant message to the conversation, then for each tool call: checks `step_counter >= max_steps` and sets `exhausted = True` if exceeded; otherwise records a `tool_call` step, executes through `ToolRegistry.execute()`, records the `tool_result` step, and appends the tool result message to the conversation.
+   - After processing all tool calls, if `exhausted` or `step_counter >= max_steps`, logs a warning and breaks.
 3. After the loop, collects all findings from the `ToolRegistry.context["findings"]` list and builds a summary.
 4. Returns an `AgentResult` containing: `agent_role`, `steps` (list of `AgentStep`), `findings` (list of `AgentFinding`), `summary`, `total_steps`, and `total_tokens`.
 
@@ -109,7 +135,7 @@ Key data structures:
 
 ## RunCoordinator Flow
 
-`RunCoordinator` is the central execution engine. It is instantiated at application startup with a SQLAlchemy `sessionmaker` and a configurable `max_parallel_runs` worker pool (`ThreadPoolExecutor`).
+`RunCoordinator` is the central execution engine. It is instantiated at application startup with a SQLAlchemy `sessionmaker` and a configurable `max_parallel_runs` worker pool. It also creates a shared agent-level `ThreadPoolExecutor` bounded by `settings.max_parallel_agents`.
 
 ### Execution Sequence
 
@@ -125,7 +151,7 @@ When `POST /api/runs` is called:
 4. **Guardrail enforcement** (`_enforce_guardrails()`):
    - Checks `target.is_lab_environment == True`.
    - Checks `target.allowlisted == True`.
-   - Checks that `target.endpoint` does not contain any of the blocked patterns: `"prod"`, `"production"`, `"live"`, `"corp"`, `"aws.com"`.
+   - Checks that `target.endpoint` does not contain (case-insensitive) any of the blocked patterns: `"prod"`, `"production"`, `"live"`, `"corp"`, `"aws.com"`.
    - If `profile.include_attack_simulation == True`, checks that `connection_details.scenario_catalog` is non-empty.
    - On any failure, raises `GuardrailViolation`, which is caught to set the run status to `BLOCKED`.
 
@@ -133,13 +159,14 @@ When `POST /api/runs` is called:
    - Selects up to `requested_agents` roles from the ordered list `["SiteAgent", "AppAgent", "DbAgent", "PolicyAgent"]`.
    - Appends an `agent_dispatched` audit event for each role.
    - Builds the target context dictionary and an initial assessment prompt.
-   - Creates a second `ThreadPoolExecutor` scoped to the run, with `max_workers` equal to the number of agent roles.
-   - Each agent is executed in parallel: the coordinator instantiates an `LLMProvider` (mock or OpenAI), a `ToolRegistry` with target context, builds the system prompt via `build_system_prompt()`, and runs `AgentRunner.run()`.
+   - Submits each agent to the shared `_agent_pool` `ThreadPoolExecutor`. Each agent runs independently with its own `LLMProvider` instance and `ToolRegistry`.
+   - The coordinator instantiates an `LLMProvider` (mock or OpenAI based on `settings.llm_provider` and `settings.llm_api_key`), a `ToolRegistry` with target context, builds the system prompt via `build_system_prompt()`, and runs `AgentRunner.run()`.
    - Collects all `AgentResult` objects after all futures complete.
    - Appends an `agent_completed` audit event per role, including `finding_count`, `highest_severity`, `total_steps`, `total_tokens`, `summary`, and the full `steps` array (tool outputs truncated to 2000 characters).
 
 6. **Finding persistence**:
    - Iterates through draft findings in role order with sequential ordinals.
+   - Converts raw severity and layer strings from agent output using `_severity_from_str()` (falls back to `Severity.MEDIUM`) and `_layer_from_str()` (falls back to the role's default `DefenseLayer`).
    - Creates `FindingORM`, `EvidenceItemORM`, and `ControlMappingORM` records.
    - Control mappings are sourced from the `controls_for_layer()` function, which looks up pre-defined `ControlTemplate` entries by defense layer, optionally filtered to the profile's `control_frameworks`.
    - Appends a `finding_recorded` audit event for each finding.
@@ -158,7 +185,7 @@ When `POST /api/runs` is called:
 
 ### Role-to-Layer Mapping
 
-Each agent role has a default defense layer used as a fallback when the agent does not specify one:
+Each agent role has a default defense layer used as a fallback when the agent does not specify a valid one:
 
 | Role | Default Layer |
 |---|---|
@@ -334,6 +361,8 @@ The `AuditLedger` class (`services/audit.py`) implements a hash-linked, append-o
 
 The JSON is serialized with `sort_keys=True` and compact separators `(",", ":")`. The first event in a run uses a `prev_hash` of 64 zero characters. This chain structure ensures that any modification to an earlier event invalidates all subsequent hashes, providing a tamper-evident execution trail.
 
+The ledger determines the next `position` by querying the most recent `RunEventORM` for the run (ordered by `position` descending, limit 1). If no prior event exists, position starts at 0. After computing the hash, the event is added to the session and flushed immediately.
+
 ### Event Types
 
 The following event types are emitted during a run's lifecycle:
@@ -362,15 +391,17 @@ Report generation is handled by `services/reports.py` and proceeds in three stag
 Produces a structured dictionary containing:
 
 - `executive_summary` -- A one-line summary: asset name, mode, finding count, and overall risk.
-- `generated_by_version` -- The application version (`1.0.0`).
-- `generated_at` -- ISO-8601 timestamp.
+- `generated_by_version` -- The application version (`1.0.5`).
+- `generated_at` -- ISO-8601 timestamp from `run.completed_at`.
 - `mode` -- The assessment mode value.
-- `agent_roles` -- Ordered list of agent roles that participated.
-- `capabilities` -- `include_attack_simulation` and `include_layered_view` flags.
-- `actions` -- Deduplicated, severity-sorted list of `PlanAction` objects, each with: `title`, `layer`, `priority` (`immediate` / `next_sprint` / `roadmap`), `recommendation`, and `owner_hint` (derived from the defense layer).
+- `agent_roles` -- Ordered list of unique agent roles that participated, derived from finding order with duplicates removed.
+- `capabilities` -- `include_attack_simulation` and `include_layered_view` flags from the profile.
+- `actions` -- Deduplicated, severity-sorted list of `PlanAction` objects, each with: `title`, `layer`, `priority` (`immediate` / `next_sprint` / `roadmap`), `recommendation`, and `owner_hint` (derived from the defense layer). Deduplication key is `(layer, title, recommendation)`.
 - `findings_by_layer` -- Count of findings per defense layer.
 - `frameworks` -- Control frameworks from the assessment profile.
 - `supported_report_formats` -- `["markdown", "json", "pdf"]`.
+
+Priority mapping from severity: `critical` and `high` map to `immediate`; `medium` maps to `next_sprint`; `low` maps to `roadmap`.
 
 ### 2. Markdown Report Rendering (`build_markdown_report`)
 
@@ -379,11 +410,11 @@ Renders a full Markdown document with sections:
 - **Summary** -- Executive summary, mode, version, status, agent count, guardrail status, agent roles, simulation and layered view flags.
 - **Prioritized Actions** -- Numbered list with priority level, title, owner, layer, and recommendation.
 - **Findings** -- Each finding with ordinal, title, severity, layer, agent, surface, description, recommendation, evidence items, and control mappings.
-- **Audit Trail** -- Chronological event log with position, type, actor, and truncated hash.
+- **Audit Trail** -- Chronological event log with position, type, actor, and truncated hash (first 12 characters).
 
 ### 3. PDF Report Generation (`build_pdf_report`)
 
-Converts the Markdown report to PDF using ReportLab. Renders headings (`#`, `##`, `###`) as styled paragraphs and body text with XML-safe escaping. Produces an A4-sized document.
+Converts the Markdown report to PDF using ReportLab. Renders headings (`#`, `##`, `###`) as styled paragraphs and body text with XML-safe escaping (backticks removed). Produces an A4-sized document.
 
 ### Export Formats
 
@@ -397,19 +428,21 @@ Converts the Markdown report to PDF using ReportLab. Renders headings (`#`, `##`
 
 ## Concurrency Model
 
-Sentinel Defense Lab uses two tiers of `ThreadPoolExecutor` for parallel execution:
+Sentinel Defense Lab uses two `ThreadPoolExecutor` instances for parallel execution, both created at `RunCoordinator` initialization time.
 
 ### Run-Level Concurrency
 
-`RunCoordinator.__init__()` creates a `ThreadPoolExecutor` with `max_workers` equal to `settings.max_parallel_runs` (default 4, configurable via `SDL_MAX_PARALLEL_RUNS`). Each call to `launch(run_id)` submits `_execute_run` to this pool. Thread names are prefixed with `sdl-run`.
+`RunCoordinator.__init__()` creates a `ThreadPoolExecutor` with `max_workers` equal to `max_parallel_runs` (default 4, configurable via `SDL_MAX_PARALLEL_RUNS`). Each call to `launch(run_id)` submits `_execute_run` to this pool. Thread names are prefixed with `sdl-run`.
 
-### Agent-Level Concurrency
+### Agent-Level Concurrency (Shared Pool)
 
-Within `_run_agents()`, a second `ThreadPoolExecutor` is created with `max_workers` equal to the number of agent roles for the current run (up to 4). This pool is scoped to the run and is torn down after all agent futures complete. Each agent runs independently with its own `LLMProvider` instance and `ToolRegistry`.
+`RunCoordinator.__init__()` also creates a shared `ThreadPoolExecutor` with `max_workers` equal to `settings.max_parallel_agents` (default 4). Thread names are prefixed with `sdl-agent`. All runs share this single pool. When `_run_agents()` executes, it submits each agent as a future to `self._agent_pool` and collects results after all futures complete. Each agent runs independently with its own `LLMProvider` instance and `ToolRegistry`.
+
+This shared pool design (introduced in v1.0.5) provides a global bound on agent concurrency. If two runs execute simultaneously, their agents compete for slots in the same bounded pool rather than each run spawning an unbounded number of threads.
 
 ### Shutdown
 
-`RunCoordinator.shutdown()` is called during FastAPI lifespan teardown. It calls `self._executor.shutdown(wait=False, cancel_futures=True)` to cancel pending runs and avoid blocking the shutdown sequence.
+`RunCoordinator.shutdown()` is called during FastAPI lifespan teardown. It calls `shutdown(wait=False, cancel_futures=True)` on both the agent pool and the run executor, in that order, to cancel pending work and avoid blocking the shutdown sequence.
 
 ---
 
@@ -435,7 +468,8 @@ This protocol allows any provider to be used as long as it accepts a list of cha
 - Uses `httpx.Client` with a 120-second timeout.
 - Posts to `{base_url}/v1/chat/completions` with the standard OpenAI request format.
 - Handles `httpx.HTTPStatusError` and `httpx.RequestError` with descriptive `RuntimeError` messages.
-- Parses the response into `ProviderResponse`, extracting content, tool calls (with JSON argument deserialization), finish reason, and token usage.
+- Parses the response into `ProviderResponse`, extracting content, tool calls (with defensive JSON argument deserialization that falls back to empty dict on parse failure), finish reason, and token usage.
+- If `choices` is empty, returns a fallback `ProviderResponse` with content `"Empty response from provider"` and zero token counts.
 
 ### MockProvider
 
@@ -444,10 +478,11 @@ This protocol allows any provider to be used as long as it accepts a list of cha
 - Produces findings by evaluating `_FINDING_TEMPLATES` against the target's `connection_details` values.
 - Conditionally adds attack simulation and layered defense findings based on system prompt content inspection.
 - Tracks cumulative token counts for realistic `usage` reporting in test and development scenarios.
+- Uses defensive `_parse_connection_details()` that guards against malformed JSON and non-dict structures.
 
 ### Configuration
 
-Provider selection is controlled by two environment variables:
+Provider selection is controlled by these environment variables:
 
 | Variable | Default | Description |
 |---|---|---|
@@ -462,7 +497,7 @@ Provider selection is controlled by two environment variables:
 
 ## Persistence Strategy
 
-- **SQLite** is the default local store. The database file is created at `data/sentinel-defense-lab.db` relative to the repository root. SQLite foreign keys are enabled via a `PRAGMA foreign_keys=ON` connection event. The `check_same_thread=False` argument is set to support multi-threaded access from the run executor.
+- **SQLite** is the default local store. The database file is created at `data/sentinel-defense-lab.db` relative to the repository root. SQLite foreign keys are enabled via a `PRAGMA foreign_keys=ON` connection event. The `check_same_thread=False` argument is set to support multi-threaded access from the run executor and shared agent pool.
 - **PostgreSQL** is supported for the Docker Compose stack. The connection string uses the `psycopg` driver (`postgresql+psycopg://`). PostgreSQL 16 (Alpine) is the tested image.
 - **SQLAlchemy** provides the common persistence layer across both backends. The `SessionLocal` sessionmaker is configured with `autoflush=False`, `autocommit=False`, and `expire_on_commit=False`. The `configure_database()` function allows runtime database URL changes (used in tests).
 

@@ -162,7 +162,7 @@ _FINDING_TEMPLATES: dict[str, list[dict[str, Any]]] = {
         },
         {
             "key": "dependency_pinning",
-            "check": lambda v: v is False,
+            "check": lambda v: v is not True,
             "title": "Dependencies are not pinned to exact versions",
             "description": (
                 "Floating dependency ranges allow untested updates"
@@ -438,21 +438,35 @@ class OpenAICompatibleProvider:
 
     @staticmethod
     def _parse_response(data: dict[str, Any]) -> ProviderResponse:
-        choice = data["choices"][0]
-        message = choice["message"]
+        choices = data.get("choices")
+        if not choices:
+            return ProviderResponse(
+                content="Empty response from provider",
+                tool_calls=[],
+                finish_reason="stop",
+                usage={"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+            )
+        choice = choices[0]
+        message = choice.get("message", {})
         finish = choice.get("finish_reason", "stop")
 
         content = message.get("content")
         tool_calls: list[ToolCall] = []
 
         for raw_tc in message.get("tool_calls") or []:
-            fn = raw_tc["function"]
+            fn = raw_tc.get("function", {})
             args = fn.get("arguments", "{}")
+            try:
+                parsed_args = json.loads(args) if isinstance(args, str) else args
+            except (json.JSONDecodeError, TypeError):
+                parsed_args = {}
+            if not isinstance(parsed_args, dict):
+                parsed_args = {}
             tool_calls.append(
                 ToolCall(
-                    call_id=raw_tc["id"],
-                    tool_name=fn["name"],
-                    arguments=json.loads(args) if isinstance(args, str) else args,
+                    call_id=raw_tc.get("id", _new_call_id()),
+                    tool_name=fn.get("name", "unknown"),
+                    arguments=parsed_args,
                 )
             )
 

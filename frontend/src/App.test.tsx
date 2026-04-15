@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 
 import App from './App'
@@ -204,7 +204,7 @@ describe('App', () => {
       if (url.endsWith('/api/settings')) {
         return Response.json({
           app_name: 'Sentinel Defense Lab',
-          app_version: '1.0.0',
+          app_version: '1.0.5',
           release_series: '1.0',
           safe_scope: 'Lab-only simulation',
           max_parallel_agents: 4,
@@ -257,11 +257,11 @@ describe('App', () => {
 
     expect(screen.getByText('Layered Defense')).toBeInTheDocument()
     expect(screen.getByText('Completed run summary.')).toBeInTheDocument()
-    expect(screen.getByText('Release 1.0.0')).toBeInTheDocument()
+    expect(screen.getByText('Release 1.0.5')).toBeInTheDocument()
     expect(screen.getByText('NIST CSF')).toBeInTheDocument()
 
     const tab = screen.getByRole('tab', { name: 'Findings' })
-    tab.click()
+    await act(async () => { tab.click() })
 
     await waitFor(() => {
       expect(screen.getByText('Administrative interface is exposed inside the lab path')).toBeInTheDocument()
@@ -269,7 +269,7 @@ describe('App', () => {
     })
 
     const runsTab = screen.getByRole('tab', { name: 'Runs' })
-    runsTab.click()
+    await act(async () => { runsTab.click() })
 
     await waitFor(() => {
       expect(screen.getByText('4 parallel roles requested')).toBeInTheDocument()

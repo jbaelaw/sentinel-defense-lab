@@ -40,7 +40,7 @@ def test_dashboard_and_assets_are_seeded(client) -> None:
     settings_response = client.get("/api/settings")
     assert settings_response.status_code == 200
     settings_payload = settings_response.json()
-    assert settings_payload["app_version"] == "1.0.0"
+    assert settings_payload["app_version"] == "1.0.5"
     assert settings_payload["release_series"] == "1.0"
     assert settings_payload["max_parallel_runs"] == 4
     assert settings_payload["demo_reset_enabled"] is True
@@ -51,7 +51,7 @@ def test_dashboard_and_assets_are_seeded(client) -> None:
 
     version_response = client.get("/api/version")
     assert version_response.status_code == 200
-    assert version_response.json()["app_version"] == "1.0.0"
+    assert version_response.json()["app_version"] == "1.0.5"
 
     frameworks_response = client.get("/api/catalog/frameworks")
     assert frameworks_response.status_code == 200

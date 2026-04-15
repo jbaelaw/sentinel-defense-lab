@@ -1,6 +1,6 @@
 # Sentinel Defense Lab Frontend
 
-Version: `1.0.0` | Author: Team JRTI
+Version: `1.0.5` | Author: Team JRTI
 
 React and TypeScript dashboard for:
 

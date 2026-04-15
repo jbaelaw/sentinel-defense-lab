@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from .config import settings
@@ -439,7 +440,14 @@ def create_router(run_coordinator: RunCoordinator) -> APIRouter:
             guardrail_status="pending",
         )
         session.add(run)
-        session.flush()
+        try:
+            session.flush()
+        except IntegrityError as exc:
+            session.rollback()
+            raise HTTPException(
+                status_code=409,
+                detail=f"Integrity constraint violated: {exc}",
+            ) from exc
         audit.append(
             session,
             run,

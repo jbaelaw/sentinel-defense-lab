@@ -1,6 +1,6 @@
 # API Reference
 
-Version: `1.0.0` | Author: Team JRTI | Release series: `1.0`
+Version: `1.0.5` | Author: Team JRTI | Release series: `1.0`
 
 ---
 
@@ -15,7 +15,7 @@ The root path `GET /` returns service metadata:
 ```json
 {
   "name": "Sentinel Defense Lab",
-  "version": "1.0.0",
+  "version": "1.0.5",
   "release_series": "1.0",
   "docs": "/docs",
   "health": "/api/health",
@@ -39,7 +39,7 @@ Returns service liveness and runtime metadata.
 {
   "status": "ok",
   "service": "Sentinel Defense Lab",
-  "version": "1.0.0",
+  "version": "1.0.5",
   "release_series": "1.0",
   "author": "Team JRTI",
   "scope": "Lab-only attack-defense simulation and defense planning",
@@ -66,7 +66,7 @@ Returns release metadata for UI or automation clients.
 ```json
 {
   "app_name": "Sentinel Defense Lab",
-  "app_version": "1.0.0",
+  "app_version": "1.0.5",
   "release_series": "1.0",
   "safe_scope": "Lab-only attack-defense simulation and defense planning"
 }
@@ -88,7 +88,7 @@ Returns the effective API settings exposed to the frontend.
 ```json
 {
   "app_name": "Sentinel Defense Lab",
-  "app_version": "1.0.0",
+  "app_version": "1.0.5",
   "release_series": "1.0",
   "safe_scope": "Lab-only attack-defense simulation and defense planning",
   "max_parallel_agents": 4,
@@ -116,7 +116,7 @@ Returns the effective API settings exposed to the frontend.
 | `safe_scope` | string | Safety scope statement |
 | `max_parallel_agents` | integer | Global parallel agent ceiling per run |
 | `max_parallel_runs` | integer | Concurrent run worker ceiling |
-| `demo_reset_enabled` | boolean | Whether `POST /api/demo/reset` is available |
+| `demo_reset_enabled` | boolean | Whether `POST /api/demo/reset` is available; derived from `settings.allow_demo_reset` AND `settings.environment == "development"` |
 | `frontend_origins` | string[] | Configured CORS allowed origins |
 | `blocked_patterns` | string[] | Endpoint substrings that trigger guardrail blocks |
 | `supported_report_formats` | string[] | Available report export formats |
@@ -527,6 +527,7 @@ Returns the run summary object in the `queued` state.
 | 400 | Lab target does not belong to the selected asset |
 | 400 | Asset has no lab target |
 | 404 | Asset or profile not found |
+| 409 | Integrity constraint violated |
 | 422 | Validation failure |
 
 ### GET /api/runs/{run_id}
@@ -625,7 +626,7 @@ Returns the full run detail including all related data.
     "markdown": "# Sentinel Defense Lab Report: Customer Portal Lab\n...",
     "plan_json": {
       "executive_summary": "...",
-      "generated_by_version": "1.0.0",
+      "generated_by_version": "1.0.5",
       "generated_at": "...",
       "mode": "defense_planner",
       "agent_roles": ["SiteAgent", "AppAgent", "DbAgent", "PolicyAgent"],
@@ -714,7 +715,7 @@ Exports a completed run report in one of three formats.
 
 **PDF Export:**
 
-The PDF filename is derived from the asset name: non-alphanumeric characters are replaced with hyphens, lowercased, and suffixed with `-report.pdf`. The `Content-Disposition` header triggers a browser download.
+The PDF filename is derived from the asset name: non-alphanumeric characters (excluding `.` and `-`) are replaced with hyphens, lowercased, leading/trailing hyphens stripped, and suffixed with `-report.pdf`. The `Content-Disposition` header triggers a browser download.
 
 **Error Responses:**
 
@@ -840,5 +841,5 @@ Representative error conditions:
 | 400 | Unsupported report format, lab target ownership mismatch, asset has no lab target |
 | 403 | Demo reset denied (disabled, wrong environment, or non-local request) |
 | 404 | Asset, profile, or run not found |
-| 409 | Requested report is not ready yet (run has not completed) |
+| 409 | Requested report is not ready yet (run has not completed), integrity constraint violated |
 | 422 | Request body validation failure (missing fields, invalid types, constraint violations) |

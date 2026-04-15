@@ -1,6 +1,6 @@
 # Contributing
 
-Version: `1.0.0` | Author: Team JRTI | Release series: `1.0`
+Version: `1.0.5` | Author: Team JRTI | Release series: `1.0`
 
 ---
 

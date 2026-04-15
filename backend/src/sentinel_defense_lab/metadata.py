@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 APP_NAME = "Sentinel Defense Lab"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.5"
 APP_AUTHOR = "Team JRTI"
 RELEASE_SERIES = "1.0"
 SAFE_SCOPE = "Lab-only attack-defense simulation and defense planning"

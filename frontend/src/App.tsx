@@ -467,7 +467,7 @@ function App() {
             views, audit-linked event timelines, and exportable defense plans.
           </p>
           <div className="hero-badges">
-            <span className="pill">Release {settings?.app_version ?? '1.0.0'}</span>
+            <span className="pill">Release {settings?.app_version ?? '1.0.5'}</span>
             <span className="pill">Series {settings?.release_series ?? '1.0'}</span>
             <span className="pill">{settings?.safe_scope ?? 'Lab-only'}</span>
             <span className="pill">by Team JRTI</span>
@@ -1081,7 +1081,7 @@ function App() {
                 <h3>Executive summary</h3>
                 <p>{currentRun.defense_plan.executive_summary}</p>
                 <div className="plan-action-list">
-                  {currentRun.defense_plan.plan_json.actions.map((action, index) => (
+                  {(currentRun.defense_plan.plan_json?.actions ?? []).map((action, index) => (
                     <article key={`${action.layer}-${action.title}-${index}`} className="plan-action">
                       <div className="plan-action__head">
                         <strong>{action.title}</strong>
@@ -1119,7 +1119,7 @@ function App() {
               </div>
               <div>
                 <dt>Application version</dt>
-                <dd>{settings?.app_version ?? '1.0.0'}</dd>
+                <dd>{settings?.app_version ?? '1.0.5'}</dd>
               </div>
               <div>
                 <dt>Release series</dt>

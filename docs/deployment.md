@@ -1,6 +1,6 @@
 # Deployment
 
-Version: `1.0.0` | Author: Team JRTI | Release series: `1.0`
+Version: `1.0.5` | Author: Team JRTI | Release series: `1.0`
 
 ---
 
@@ -143,14 +143,14 @@ All backend environment variables use the `SDL_` prefix and are loaded via Pydan
 | `SDL_API_HOST` | string | `127.0.0.1` | Network interface for the API server to bind to. |
 | `SDL_API_PORT` | integer | `8400` | Port for the API server. |
 | `SDL_ENVIRONMENT` | string | `development` | Runtime environment identifier. Affects demo reset availability. |
-| `SDL_FRONTEND_ORIGIN` | string (comma-separated) | `http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:4173,http://localhost:4173` | Allowed CORS origins for the frontend. Multiple origins are separated by commas. |
+| `SDL_FRONTEND_ORIGIN` | string (comma-separated) | `http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:4173,http://localhost:4173` | Allowed CORS origins for the frontend. Multiple origins are separated by commas. Parsed into a list by the `_split_origins` field validator. |
 
 ### Concurrency Settings
 
 | Variable | Type | Default | Description |
 |---|---|---|---|
-| `SDL_MAX_PARALLEL_AGENTS` | integer | `4` | Maximum number of parallel agent roles per run. Also serves as a global ceiling that overrides profile-level settings. |
-| `SDL_MAX_PARALLEL_RUNS` | integer | `4` | Maximum number of concurrent run executions. Controls the `ThreadPoolExecutor` worker count for the `RunCoordinator`. |
+| `SDL_MAX_PARALLEL_AGENTS` | integer | `4` | Maximum number of parallel agent workers in the shared agent pool. Also serves as a global ceiling that overrides profile-level settings for `requested_agents`. |
+| `SDL_MAX_PARALLEL_RUNS` | integer | `4` | Maximum number of concurrent run executions. Controls the `ThreadPoolExecutor` worker count for the `RunCoordinator` run-level pool. |
 
 ### Demo and Seed Settings
 
@@ -165,7 +165,7 @@ All backend environment variables use the `SDL_` prefix and are loaded via Pydan
 | Variable | Type | Default | Description |
 |---|---|---|---|
 | `SDL_LLM_PROVIDER` | string | `mock` | Active LLM provider. Supported values: `mock`, `openai`. |
-| `SDL_LLM_API_KEY` | string | `""` | API key for the LLM provider. Required when `SDL_LLM_PROVIDER` is `openai`. |
+| `SDL_LLM_API_KEY` | string | `""` | API key for the LLM provider. Required when `SDL_LLM_PROVIDER` is `openai`. If empty when provider is `openai`, the system falls back to the mock provider. |
 | `SDL_LLM_BASE_URL` | string | `https://api.openai.com` | Base URL for the OpenAI-compatible API endpoint. Allows use of alternative providers (e.g., Azure OpenAI, local inference servers). |
 | `SDL_LLM_MODEL` | string | `gpt-4o-mini` | Model identifier passed to the LLM provider. |
 | `SDL_AGENT_MAX_STEPS` | integer | `40` | Maximum number of iterations in the agent execution loop per agent. Prevents runaway agent loops. |
@@ -220,7 +220,7 @@ SQLite is the default persistence backend for local development. The database fi
 SQLite-specific configuration:
 
 - Foreign keys are enabled via `PRAGMA foreign_keys=ON` on each connection.
-- `check_same_thread=False` is set to allow multi-threaded access from the `RunCoordinator`'s thread pool.
+- `check_same_thread=False` is set to allow multi-threaded access from the `RunCoordinator`'s thread pools.
 
 SQLite is suitable for single-developer local use and demo environments.
 
@@ -273,7 +273,7 @@ Expected response:
 {
   "status": "ok",
   "service": "Sentinel Defense Lab",
-  "version": "1.0.0",
+  "version": "1.0.5",
   "release_series": "1.0",
   "author": "Team JRTI",
   "scope": "Lab-only attack-defense simulation and defense planning",

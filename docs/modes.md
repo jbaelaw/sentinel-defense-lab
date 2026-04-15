@@ -1,12 +1,20 @@
 # Operating Modes
 
-Version: `1.0.0` | Author: Team JRTI | Release series: `1.0`
+Version: `1.0.5` | Author: Team JRTI | Release series: `1.0`
 
 ---
 
 ## Overview
 
 Sentinel Defense Lab provides three operating modes, each producing a distinct assessment perspective while sharing the same underlying agent infrastructure, data model, and control-framework alignment. The mode is determined by the `AssessmentProfile` selected when creating a run. Each profile specifies a mode enum value (`defense_planner`, `layered_defense`, or `attack_defense_lab`) along with two boolean flags -- `include_attack_simulation` and `include_layered_view` -- that control supplemental prompt injection and guardrail requirements.
+
+## Mode Summary Table
+
+| Mode | `AssessmentMode` Enum Value | `include_attack_simulation` | `include_layered_view` | Additional Guardrail |
+|---|---|---|---|---|
+| Defense Planner | `defense_planner` | `false` | `false` | None |
+| Layered Defense | `layered_defense` | `false` | `true` | None |
+| Attack-Defense Lab | `attack_defense_lab` | `true` | `true` | `scenario_catalog` must be non-empty |
 
 ## Shared Invariants
 

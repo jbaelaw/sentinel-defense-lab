@@ -1,7 +1,7 @@
 {
   "name": "sentinel-defense-lab-frontend",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.5",
   "author": "Team JRTI",
   "license": "MIT",
   "type": "module",

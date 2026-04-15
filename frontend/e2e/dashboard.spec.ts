@@ -102,7 +102,7 @@ test.beforeEach(async ({ page }) => {
       await route.fulfill({
         json: {
           app_name: 'Sentinel Defense Lab',
-          app_version: '1.0.0',
+          app_version: '1.0.5',
           release_series: '1.0',
           safe_scope: 'Lab-only simulation',
           max_parallel_agents: 4,
@@ -241,7 +241,7 @@ test('renders dashboard shell and recent metrics', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Sentinel Defense Lab' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Layered Defense' })).toBeVisible()
   await expect(page.getByText('Completed run summary.')).toBeVisible()
-  await expect(page.getByText('Release 1.0.0')).toBeVisible()
+  await expect(page.getByText('Release 1.0.5')).toBeVisible()
   await expect(page.getByText('NIST CSF')).toBeVisible()
   await expect(page.getByRole('tab', { name: 'Findings' })).toBeVisible()
 

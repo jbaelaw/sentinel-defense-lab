@@ -69,13 +69,19 @@ class AgentRunner:
         steps: list[AgentStep] = []
         total_tokens = 0
         step_counter = 0
+        exhausted = False
 
-        while step_counter < self._max_steps:
-            response = self._provider.chat_completion(
-                messages=messages,
-                tools=self._tools.specs,
-                temperature=self._temperature,
-            )
+        while step_counter < self._max_steps and not exhausted:
+            try:
+                response = self._provider.chat_completion(
+                    messages=messages,
+                    tools=self._tools.specs,
+                    temperature=self._temperature,
+                )
+            except Exception:
+                logger.exception("Agent %s provider call failed at step %d", self._role, step_counter)
+                break
+
             total_tokens += response.usage.get("total_tokens", 0)
 
             if not response.tool_calls:
@@ -97,6 +103,10 @@ class AgentRunner:
             messages.append(assistant_msg)
 
             for tool_call in response.tool_calls:
+                if step_counter >= self._max_steps:
+                    exhausted = True
+                    break
+
                 step_counter += 1
                 steps.append(
                     AgentStep(
@@ -128,13 +138,11 @@ class AgentRunner:
                     )
                 )
 
-                if step_counter >= self._max_steps:
-                    logger.warning(
-                        "Agent %s hit max steps (%d) during tool execution",
-                        self._role,
-                        self._max_steps,
-                    )
-                    break
+            if exhausted or step_counter >= self._max_steps:
+                logger.warning(
+                    "Agent %s hit max steps (%d)", self._role, self._max_steps,
+                )
+                break
 
         findings = self._collect_findings()
         summary = self._build_summary(steps, findings)

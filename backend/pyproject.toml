@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sentinel-defense-lab"
-version = "1.0.0"
+version = "1.0.5"
 authors = [{name = "Team JRTI"}]
 license = {text = "MIT"}
 description = "Lab-only multi-agent security defense planning platform for sites, programs, and databases."

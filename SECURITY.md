@@ -1,6 +1,6 @@
 # Security Policy
 
-Version: `1.0.0` | Author: Team JRTI | Release series: `1.0`
+Version: `1.0.5` | Author: Team JRTI | Release series: `1.0`
 
 ---
 
@@ -59,10 +59,25 @@ The system enforces the following guardrails before any assessment agent execute
 |---|---|
 | Lab environment check | Runs are blocked unless the target is explicitly marked as a lab environment (`is_lab_environment=True`). |
 | Allowlist check | Runs are blocked unless the target is on the approved lab allowlist (`allowlisted=True`). |
-| Production pattern blocking | Runs are blocked when the target endpoint string contains any of the blocked substrings: `prod`, `production`, `live`, `corp`, `aws.com`. |
+| Production pattern blocking | Runs are blocked when the target endpoint string contains (case-insensitive) any of the blocked substrings: `prod`, `production`, `live`, `corp`, `aws.com`. |
 | Scenario catalog requirement | AttackDefenseLabMode runs are blocked unless the target provides a non-empty `scenario_catalog` in its connection details. |
 | Audit trail | Every run produces an append-only, hash-linked audit trail. Each event hash is computed as SHA-256 over a deterministic JSON representation including the previous hash, making the chain tamper-evident. |
-| Asset environment restriction | Asset creation enforces `environment="lab"` through server-side validation. |
+| Asset environment restriction | Asset creation enforces `environment="lab"` through server-side validation. The `is_lab_environment` flag is always set to `true` on created lab targets regardless of input. |
+
+### No Authentication by Design
+
+The API does not implement authentication or authorization. Sentinel Defense Lab is a lab tool intended to run on trusted local environments or behind organization-controlled network boundaries. Access control must be enforced at the network or proxy layer. This is a deliberate design decision: the platform is not designed for multi-tenant or public-facing deployment.
+
+### CORS Configuration
+
+The backend configures CORS middleware via FastAPI's `CORSMiddleware` with the following defaults:
+
+- **Allowed origins:** `http://127.0.0.1:5173`, `http://localhost:5173`, `http://127.0.0.1:4173`, `http://localhost:4173` (configurable via `SDL_FRONTEND_ORIGIN`).
+- **Allowed credentials:** `true`.
+- **Allowed methods:** `*` (all methods).
+- **Allowed headers:** `*` (all headers).
+
+When deploying behind a reverse proxy, set `SDL_FRONTEND_ORIGIN` to include only the actual public frontend origin. Avoid wildcard origins in any environment that is not fully isolated.
 
 ### Threat Model
 
@@ -86,12 +101,20 @@ The repository therefore prioritizes:
 - Exported reports (Markdown, JSON, PDF) may contain sensitive control information, target endpoints, and architectural details.
 - The `connection_details` JSON field on lab targets accepts freeform metadata. Operators should avoid storing real production secrets, tokens, or connection strings in this field.
 - Agent step data recorded in audit events may include tool inputs and outputs with target-specific information.
+- When using the OpenAI provider, target metadata (including connection details) is transmitted to the configured LLM endpoint. Operators should evaluate the data handling and privacy policies of their chosen LLM provider.
 
 ---
 
 ## Release Posture
 
-Release 1.0.0 establishes:
+Release 1.0.5 maintains the stable API and architecture established in 1.0.0, with the following hardening improvements:
+
+- A shared bounded `ThreadPoolExecutor` for agent execution, replacing per-run thread pool creation and providing a global ceiling on agent concurrency.
+- Loop safety in the agent execution loop: an `exhausted` flag and inner-loop `max_steps` checks prevent step budget overruns when the provider returns multiple tool calls in a single response.
+- Defensive parsing throughout the agent pipeline: tool call argument deserialization, connection detail extraction, and tool execution all handle malformed or unexpected data without crashing.
+- Defensive enum conversion for severity and layer values from agent output, with safe fallbacks to prevent finding persistence failures.
+
+The release continues to provide:
 
 - A stable, versioned API with explicit release metadata across all API responses, reports, and documentation.
 - A multi-agent assessment architecture with LLM provider abstraction (mock and OpenAI-compatible).
@@ -99,8 +122,6 @@ Release 1.0.0 establishes:
 - Control-framework-aligned reporting (NIST CSF 2.0, CIS Controls v8, OWASP ASVS 4.0.3).
 - Tamper-evident audit logging with hash-linked event chains.
 - Comprehensive technical documentation for architecture, API, modes, and deployment.
-- Stricter validation for lab-scoped asset registration.
-- Clearer distinction between defensive simulation and prohibited live-target use.
 
 ---
 

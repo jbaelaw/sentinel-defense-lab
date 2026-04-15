@@ -104,9 +104,13 @@ class RunCoordinator:
         self._executor = ThreadPoolExecutor(
             max_workers=max_parallel_runs, thread_name_prefix="sdl-run"
         )
+        self._agent_pool = ThreadPoolExecutor(
+            max_workers=settings.max_parallel_agents, thread_name_prefix="sdl-agent"
+        )
         self._audit = AuditLedger()
 
     def shutdown(self) -> None:
+        self._agent_pool.shutdown(wait=False, cancel_futures=True)
         self._executor.shutdown(wait=False, cancel_futures=True)
 
     def launch(self, run_id: str) -> None:
@@ -411,8 +415,7 @@ class RunCoordinator:
             )
             return runner.run(initial_context)
 
-        with ThreadPoolExecutor(max_workers=len(agent_roles)) as agent_pool:
-            futures = {role: agent_pool.submit(execute_agent, role) for role in agent_roles}
+        futures = {role: self._agent_pool.submit(execute_agent, role) for role in agent_roles}
 
         agent_results: dict[str, AgentResult] = {}
         for role in agent_roles:
